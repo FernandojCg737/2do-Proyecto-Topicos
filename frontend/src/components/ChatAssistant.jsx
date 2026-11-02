@@ -14,16 +14,13 @@ const ChatAssistant = forwardRef(function ChatAssistant({
   const messagesContainerRef = useRef(null)
 
   // Historial inicial con la conversación exacta de la Imagen 2 & 3
+  // El chat empieza solo con un saludo: antes traía una conversación de ejemplo fija
+  // que no venía del modelo ni de la base de datos
   const [messages, setMessages] = useState([
     {
-      sender: 'user',
-      text: '¿Qué jeans tienen en talla 32 disponibles para envío hoy?',
-      time: '16:29'
-    },
-    {
       sender: 'assistant',
-      text: 'Tenemos el Denim Slim Raw en talla 32 listo para despacho inmediato con QR.',
-      time: '16:29'
+      text: '¡Hola! Pregúntame por stock, precios, tallas, envíos, recomendaciones o reportes de ventas.',
+      time: `${new Date().getHours()}:${String(new Date().getMinutes()).padStart(2, '0')}`
     }
   ])
 
