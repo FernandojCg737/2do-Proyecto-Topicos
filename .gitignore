@@ -222,6 +222,9 @@ __marimo__/
 
 # Project artifacts
 backend/artifacts/*.joblib
+backend/artifacts/checkpoints/
+backend/artifacts/trazas/
+backend/artifacts/experimento.json
 !backend/artifacts/.gitkeep
 
 # Base de datos SQLite de la tienda (se regenera con el importador)

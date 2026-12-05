@@ -21,6 +21,7 @@ from api.schemas import HealthResponse, ErrorDetalleResponse
 from api.routes.chat import router as chat_router
 from api.routes.reportes import router as reportes_router
 from api.routes.inventario import router as inventario_router
+from api.routes.agente import router as agente_router
 
 # Directorio raíz del proyecto
 RAIZ_PROYECTO = Path(__file__).resolve().parent.parent
@@ -59,6 +60,7 @@ app.add_middleware(
 app.include_router(chat_router)
 app.include_router(reportes_router)
 app.include_router(inventario_router)  # apartado "Inventarios y métricas"
+app.include_router(agente_router)      # Agente Gestor de Campañas (2do Proyecto)
 
 
 # ------------------------------------------------------------------------------

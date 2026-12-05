@@ -30,6 +30,8 @@ services:
   backend:
     build: ./backend
     container_name: asistente-backend
+    env_file:
+      - .env
     environment:
       DATABASE_URL: postgresql://tienda:tienda@db:5432/tienda
     ports:

@@ -47,7 +47,59 @@ CREATE TABLE IF NOT EXISTS tienda (
     devoluciones  TEXT,
     metodos_pago  TEXT
 );
+CREATE TABLE IF NOT EXISTS campanas_descuento (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre        TEXT NOT NULL,
+    categoria     TEXT,
+    porcentaje    REAL NOT NULL CHECK (porcentaje > 0 AND porcentaje <= 50),
+    estado        TEXT NOT NULL DEFAULT 'aplicada',
+    creada_en     TEXT NOT NULL,
+    revertida_en  TEXT,
+    motivo        TEXT
+);
+CREATE TABLE IF NOT EXISTS campanas_detalle (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    campana_id        INTEGER NOT NULL REFERENCES campanas_descuento (id) ON DELETE CASCADE,
+    sku               TEXT NOT NULL REFERENCES productos (sku),
+    precio_anterior   REAL NOT NULL CHECK (precio_anterior >= 0),
+    precio_nuevo      REAL NOT NULL CHECK (precio_nuevo >= 0),
+    stock_al_aplicar  INTEGER NOT NULL CHECK (stock_al_aplicar >= 0)
+);
 """
+
+
+def asegurar_tablas_campanas() -> None:
+    """Garantiza que existan las tablas de campañas tanto en PostgreSQL como en SQLite."""
+    if usa_postgres():
+        import psycopg
+
+        ddl_campanas = (
+            "CREATE TABLE IF NOT EXISTS campanas_descuento ("
+            "id SERIAL PRIMARY KEY, nombre VARCHAR(200) NOT NULL, categoria VARCHAR(100), "
+            "porcentaje NUMERIC(5, 2) NOT NULL CHECK (porcentaje > 0 AND porcentaje <= 50), "
+            "estado VARCHAR(30) NOT NULL DEFAULT 'aplicada', "
+            "creada_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+            "revertida_en TIMESTAMP, motivo TEXT)"
+        )
+        ddl_detalle = (
+            "CREATE TABLE IF NOT EXISTS campanas_detalle ("
+            "id SERIAL PRIMARY KEY, "
+            "campana_id INTEGER NOT NULL REFERENCES campanas_descuento (id) ON DELETE CASCADE, "
+            "sku VARCHAR(50) NOT NULL REFERENCES productos (sku), "
+            "precio_anterior NUMERIC(10, 2) NOT NULL CHECK (precio_anterior >= 0), "
+            "precio_nuevo NUMERIC(10, 2) NOT NULL CHECK (precio_nuevo >= 0), "
+            "stock_al_aplicar INTEGER NOT NULL CHECK (stock_al_aplicar >= 0))"
+        )
+        with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3) as conn:
+            conn.execute(ddl_campanas)
+            conn.execute(ddl_detalle)
+        return
+
+    ruta = ruta_sqlite()
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(ruta) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.executescript(ESQUEMA_SQLITE)
 
 
 def usa_postgres() -> bool:
@@ -104,6 +156,15 @@ class _Transaccion:
     def ejecutar(self, sql: str, parametros: Sequence[Any] = ()) -> None:
         """Ejecuta una sentencia (INSERT, UPDATE, DELETE...)."""
         self._conexion.execute(_sql(sql), parametros)
+
+    def insertar_retornando_id(self, sql: str, parametros: Sequence[Any] = ()) -> int:
+        """Inserta una fila y devuelve su id generado dentro de la misma transacción."""
+        if usa_postgres():
+            sql_pg = _sql(sql).rstrip().rstrip(";") + " RETURNING id"
+            fila = self._conexion.execute(sql_pg, parametros).fetchone()
+            return int(fila[0])
+        cur = self._conexion.execute(sql, parametros)
+        return int(cur.lastrowid)
 
     def ejecutar_muchos(self, sql: str, filas: Iterable[Sequence[Any]]) -> None:
         """Ejecuta la misma sentencia para cada fila (inserción masiva)."""

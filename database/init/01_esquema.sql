@@ -36,3 +36,24 @@ CREATE TABLE IF NOT EXISTS tienda (
     devoluciones  JSONB,
     metodos_pago  JSONB
 );
+
+-- Registro de campañas de descuento ejecutadas por el agente (2do proyecto)
+CREATE TABLE IF NOT EXISTS campanas_descuento (
+    id            SERIAL         PRIMARY KEY,
+    nombre        VARCHAR(200)   NOT NULL,
+    categoria     VARCHAR(100),
+    porcentaje    NUMERIC(5, 2)  NOT NULL CHECK (porcentaje > 0 AND porcentaje <= 50),
+    estado        VARCHAR(30)    NOT NULL DEFAULT 'aplicada',
+    creada_en     TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revertida_en  TIMESTAMP,
+    motivo        TEXT
+);
+
+CREATE TABLE IF NOT EXISTS campanas_detalle (
+    id                SERIAL         PRIMARY KEY,
+    campana_id        INTEGER        NOT NULL REFERENCES campanas_descuento (id) ON DELETE CASCADE,
+    sku               VARCHAR(50)    NOT NULL REFERENCES productos (sku),
+    precio_anterior   NUMERIC(10, 2) NOT NULL CHECK (precio_anterior >= 0),
+    precio_nuevo      NUMERIC(10, 2) NOT NULL CHECK (precio_nuevo >= 0),
+    stock_al_aplicar  INTEGER        NOT NULL CHECK (stock_al_aplicar >= 0)
+);

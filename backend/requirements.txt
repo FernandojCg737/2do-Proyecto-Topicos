@@ -18,6 +18,8 @@ seaborn==0.13.2
 ipykernel==7.4.0
 nbconvert==7.17.2
 nbformat==5.11.1
+google-genai==3.7.0
+python-dotenv==1.2.4
 
 # Modelo de lenguaje en español para spaCy (requerido cuando nlp.modo es 'lema')
 # Instalación recomendada: python -m spacy download es_core_news_sm

@@ -209,3 +209,54 @@ class ReporteResponse(BaseModel):
         default_factory=list, description="Lista detallada de datos del reporte."
     )
 
+
+# ------------------------------------------------------------------------------
+# Esquemas del Agente Gestor de Campañas (2do Proyecto)
+# ------------------------------------------------------------------------------
+class AgenteMensajeRequest(BaseModel):
+    """Solicitud conversacional hacia el Agente de Campañas (texto o voz)."""
+
+    texto: str = Field(
+        ...,
+        description="Instrucción o consulta del usuario (entre 2 y 800 caracteres).",
+        examples=["Arma una campaña del 20% de descuento en abrigos con stock mayor a 10"],
+    )
+    session_id: Optional[str] = Field(
+        default=None,
+        description="Identificador de sesión para conservar memoria y checkpoints.",
+    )
+    canal: Literal["texto", "voz"] = Field(
+        default="texto",
+        description="Canal de entrada: texto escrito o dictado por voz.",
+    )
+
+    @field_validator("texto")
+    @classmethod
+    def validar_texto_agente(cls, valor: str) -> str:
+        limpio = valor.strip()
+        if len(limpio) < 2:
+            raise ValueError("El mensaje debe tener al menos 2 caracteres.")
+        if len(limpio) > 800:
+            raise ValueError("El mensaje excede el límite de 800 caracteres.")
+        return limpio
+
+
+class AgenteDecisionRequest(BaseModel):
+    """Decisión humana explícita (Human in the loop) para aprobar o rechazar la campaña."""
+
+    session_id: str = Field(..., min_length=1, description="Sesión pausada en espera de aprobación.")
+    decision: Literal["aprobar", "rechazar"] = Field(..., description="Acción elegida por el responsable.")
+    comentario: str = Field(default="", max_length=300, description="Nota opcional del revisor.")
+
+
+class AgenteMensajeResponse(BaseModel):
+    """Respuesta completa del agente incluyendo plan, pausa HITL y traza verificable."""
+
+    session_id: str
+    estado: Literal["completado", "esperando_datos", "esperando_aprobacion", "error"]
+    respuesta: str
+    plan: Optional[Dict[str, Any]] = None
+    aprobacion_pendiente: Optional[Dict[str, Any]] = None
+    campana_aplicada: Optional[Dict[str, Any]] = None
+    traza: Dict[str, Any] = Field(default_factory=dict)
+

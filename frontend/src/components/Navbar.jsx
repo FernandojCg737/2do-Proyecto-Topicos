@@ -44,6 +44,13 @@ export default function Navbar({
           </button>
           <button 
             type="button"
+            className={`nav-item ${activeTab === 'agente' ? 'active' : ''}`}
+            onClick={() => onSelectTab && onSelectTab('agente')}
+          >
+            [Agente Campañas IA]
+          </button>
+          <button 
+            type="button"
             className={`nav-item ${activeTab === 'metricas' ? 'active' : ''}`}
             onClick={() => onOpenMetrics && onOpenMetrics()}
           >

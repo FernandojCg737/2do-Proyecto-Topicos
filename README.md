@@ -66,3 +66,38 @@ cd frontend
 npm install
 npm run dev
 ```
+
+---
+
+## 2do Proyecto: Agente Gestor de Campañas e Inventario (IA)
+
+- **Versión base del 1er parcial:** commit `e5edca4` (`jleonelf/Proyecto_Topicos`, rama `main`).
+- **Caso de uso:** Agente conversacional (texto y voz) que planifica y aplica campañas de descuentos por porcentaje y ajustes individuales de precio/stock sobre la base de datos real, usando el clasificador supervisado del 1er parcial (`modelo.joblib`) como herramienta obligatoria dentro del flujo.
+- **Patrones agénticos implementados (`backend/src/agent/`):**
+  1. **Tool Use:** `clasificar_consulta` (modelo del 1er parcial + entidades), `listar_resumen_categorias`, `buscar_productos_campana`, `consultar_reporte_ventas`, `consultar_info_tienda`, `registrar_y_validar_plan`, `aplicar_campana_descuento` y `actualizar_producto_individual`.
+  2. **Planning:** Validación determinista del plan (`validador_plan.py`: porcentaje permitido entre 5% y 50%, categoría existente en BD, stock mínimo válido y pasos ordenados).
+  3. **Human in the Loop:** Política de riesgo en código (`politica_aprobacion.py`) + puntos de control persistentes (`checkpoint.py`) que pausan la ejecución antes de modificar precios o stock en BD, permitiendo aprobar o rechazar por botón, texto o comando de voz.
+- **Trazabilidad:** Registro completo por sesión (`traza.py`) con ruta seleccionada, predicción del modelo del 1er parcial, plan validado, herramientas ejecutadas, pausas HITL y errores.
+
+### Configuración del agente (`.env`)
+
+Antes de ejecutar el backend (local o con Docker), copia `.env.example` como `.env` en la raíz del proyecto y coloca tu clave de Gemini:
+
+```bash
+cp .env.example .env
+# Edita .env y define GEMINI_API_KEY=...
+```
+
+### Poblado local (sin Docker) y pruebas del agente
+
+```bash
+cd backend
+python -m src.data.seed_local                 # Crea y puebla database/tienda.db si está vacía
+python -m pytest tests/test_agente_campanas.py -v  # Ejecuta las pruebas reproducibles (5 escenarios obligatorios)
+```
+
+### Uso en la interfaz web
+
+1. Inicia el sistema con `docker compose up --build` (o `uvicorn` + `npm run dev`).
+2. Abre `http://localhost:5173` y selecciona la pestaña **`[Agente Campañas IA]`**.
+3. Puedes interactuar por texto o micrófono 🎙️, aprobar/rechazar cambios en la vista previa y consultar o revertir campañas aplicadas en BD.

@@ -5,6 +5,7 @@ import ChatAssistant from './components/ChatAssistant.jsx'
 import NlpPipelineDrawer from './components/NlpPipelineDrawer.jsx'
 import AdminMetricsModal from './components/AdminMetricsModal.jsx'
 import InventarioMetricas from './components/InventarioMetricas.jsx'
+import AgenteCampanas from './components/AgenteCampanas.jsx'
 import { procesarConsultaNLP } from './utils/nlpSimulator.js'
 import { enviarMensajeChat, verificarSaludApi } from './api/client.js'
 
@@ -103,9 +104,14 @@ export default function App() {
         <InventarioMetricas onVolver={() => handleSelectTab('coleccion')} />
       )}
 
+      {/* Apartado "Agente de Campañas" (2do Proyecto) */}
+      <div hidden={currentTab !== 'agente'}>
+        <AgenteCampanas />
+      </div>
+
       {/* Main Workspace Layout: LEFT (Catalog), CENTER (Assistant), RIGHT (NLP Pipeline) */}
       {/* Se oculta con "hidden" (no se desmonta) para conservar la conversación del chat */}
-      <main className={`main-layout ${isDrawerOpen ? 'drawer-expanded' : ''}`} hidden={currentTab === 'metricas'}>
+      <main className={`main-layout ${isDrawerOpen ? 'drawer-expanded' : ''}`} hidden={currentTab !== 'coleccion'}>
         {/* LEFT SECTION: Luxury Catalog Grid */}
         <section className="left-section">
           <CatalogGrid 
