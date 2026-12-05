@@ -25,6 +25,8 @@ HERRAMIENTAS_LECTURA = frozenset({
 HERRAMIENTAS_RIESGOSAS = frozenset({
     "aplicar_campana_descuento",
     "actualizar_producto_individual",
+    "crear_producto",
+    "eliminar_producto",
 })
 
 

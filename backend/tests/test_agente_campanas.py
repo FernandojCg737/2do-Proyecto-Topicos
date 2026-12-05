@@ -15,7 +15,13 @@ from src.agent.checkpoint import CheckpointStore
 from src.agent.cliente_llm import ClienteGuion, LlamadaHerramienta, RespuestaLLM
 from src.agent.validador_plan import validar_plan_campana
 from src.data import conexion
-from src.data.campanas import listar_campanas, revertir_campana
+from src.data.campanas import (
+    aplicar_ajuste_producto,
+    aplicar_crear_producto,
+    buscar_candidatos_descuento,
+    listar_campanas,
+    revertir_campana,
+)
 
 
 @pytest.fixture
@@ -269,3 +275,93 @@ def test_ajuste_individual_precio_y_stock_con_hitl(bd_temporal, tmp_path):
     fila = conexion.consultar("SELECT precio, stock FROM productos WHERE sku = 'ABR-01'")[0]
     assert float(fila["precio"]) == 500.0
     assert int(fila["stock"]) == 10
+
+
+def test_crud_crear_y_eliminar_producto_con_hitl_e_integridad(bd_temporal, tmp_path):
+    """Verifica Create y Delete con pausa HITL y bloqueo de borrado si tiene ventas."""
+    # 1. Crear producto nuevo (SKU auto-generado, debe mantenerse igual al aprobar)
+    cliente_crear = ClienteGuion([
+        RespuestaLLM(texto="", llamadas=[LlamadaHerramienta("clasificar_consulta", {"texto": "Crea Chaqueta Bomber Negra"})]),
+        RespuestaLLM(
+            texto="",
+            llamadas=[
+                LlamadaHerramienta(
+                    "crear_producto",
+                    {
+                        "nombre": "Chaqueta Bomber Negra",
+                        "categoria": "abrigos",
+                        "precio": 420.0,
+                        "stock": 15,
+                        "talla": "M",
+                        "color": "negro",
+                    },
+                )
+            ],
+        ),
+        RespuestaLLM(texto="Producto Chaqueta Bomber Negra creado exitosamente."),
+    ])
+    ag_crear = AgenteCampanas(cliente_llm=cliente_crear, checkpoints=CheckpointStore(tmp_path / "ckpt_c"))
+    rc1 = ag_crear.procesar_mensaje("Crea Chaqueta Bomber Negra", session_id="crud_create")
+    assert rc1["estado"] == "esperando_aprobacion"
+    assert rc1["traza"]["ruta"] == "crear_producto_hitl"
+    sku_generado = rc1["aprobacion_pendiente"]["vista_previa"][0]["sku"]
+    assert sku_generado.startswith("ABR-")
+    # Antes de aprobar no existe en BD
+    assert conexion.consultar("SELECT sku FROM productos WHERE sku = ?", (sku_generado,)) == []
+
+    rc2 = ag_crear.resolver_aprobacion("crud_create", "aprobar", "OK")
+    assert rc2["estado"] == "completado"
+    creado = conexion.consultar("SELECT nombre, precio, stock FROM productos WHERE sku = ?", (sku_generado,))
+    assert len(creado) == 1
+    assert creado[0]["nombre"] == "Chaqueta Bomber Negra"
+    assert float(creado[0]["precio"]) == 420.0
+    assert int(creado[0]["stock"]) == 15
+
+    # 2. Intentar eliminar producto CON ventas (POL-01) -> bloqueado por integridad referencial antes de pausar
+    cliente_del_fail = ClienteGuion([
+        RespuestaLLM(texto="", llamadas=[LlamadaHerramienta("clasificar_consulta", {"texto": "Elimina POL-01"})]),
+        RespuestaLLM(texto="", llamadas=[LlamadaHerramienta("eliminar_producto", {"sku": "POL-01"})]),
+        RespuestaLLM(texto="No se puede eliminar POL-01 porque tiene ventas; te sugiero dejar stock en 0."),
+    ])
+    ag_fail = AgenteCampanas(cliente_llm=cliente_del_fail, checkpoints=CheckpointStore(tmp_path / "ckpt_df"))
+    rdf = ag_fail.procesar_mensaje("Elimina POL-01", session_id="crud_del_fail")
+    assert rdf["estado"] == "completado"
+    assert conexion.consultar("SELECT sku FROM productos WHERE sku = 'POL-01'") != []
+
+    # 3. Eliminar el producto recién creado (sin ventas) -> pausa HITL y borra al aprobar
+    cliente_del_ok = ClienteGuion([
+        RespuestaLLM(texto="", llamadas=[LlamadaHerramienta("clasificar_consulta", {"texto": f"Elimina {sku_generado}"})]),
+        RespuestaLLM(texto="", llamadas=[LlamadaHerramienta("eliminar_producto", {"sku": sku_generado})]),
+        RespuestaLLM(texto=f"Producto {sku_generado} eliminado de la base de datos."),
+    ])
+    ag_del = AgenteCampanas(cliente_llm=cliente_del_ok, checkpoints=CheckpointStore(tmp_path / "ckpt_d"))
+    rd1 = ag_del.procesar_mensaje(f"Elimina {sku_generado}", session_id="crud_del_ok")
+    assert rd1["estado"] == "esperando_aprobacion"
+    assert rd1["traza"]["ruta"] == "eliminar_producto_hitl"
+    assert conexion.consultar("SELECT sku FROM productos WHERE sku = ?", (sku_generado,)) != []
+
+    rd2 = ag_del.resolver_aprobacion("crud_del_ok", "aprobar", "OK")
+    assert rd2["estado"] == "completado"
+    assert conexion.consultar("SELECT sku FROM productos WHERE sku = ?", (sku_generado,)) == []
+
+
+def test_orden_por_modificacion_reciente_primero(bd_temporal):
+    """Verifica que productos recién creados o modificados aparezcan primero al consultar."""
+    # Creamos una polera nueva con stock bajo (3) para comprobar que sale ANTES que POL-01 (stock 25)
+    res_crear = aplicar_crear_producto(
+        nombre="Polera Oversize Reciente",
+        categoria="poleras",
+        precio=140.0,
+        stock=3,
+        sku="POL-NEW1",
+    )
+    assert res_crear["producto"]["sku"] == "POL-NEW1"
+
+    poleras = buscar_candidatos_descuento(categoria="poleras")
+    assert [p["sku"] for p in poleras][:2] == ["POL-NEW1", "POL-01"]
+    assert poleras[0]["actualizado_en"] is not None
+
+    # Ahora modificamos ABR-03 (que tiene stock 3) -> debe subir al primer lugar de abrigos
+    aplicar_ajuste_producto(sku="ABR-03", nuevo_precio=310.0)
+    abrigos = buscar_candidatos_descuento(categoria="abrigos")
+    assert abrigos[0]["sku"] == "ABR-03"

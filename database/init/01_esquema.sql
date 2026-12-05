@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS productos (
     talla      VARCHAR(20),
     color      VARCHAR(50),
     precio     NUMERIC(10, 2) NOT NULL CHECK (precio >= 0),
-    stock      INTEGER        NOT NULL DEFAULT 0 CHECK (stock >= 0)
+    stock      INTEGER        NOT NULL DEFAULT 0 CHECK (stock >= 0),
+    actualizado_en TIMESTAMP
 );
 
 -- ventas.csv: fecha (YYYY-MM-DD), sku, cantidad, precio_unitario

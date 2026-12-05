@@ -1,5 +1,6 @@
-"""Operaciones de base de datos para campañas de descuentos y liquidación."""
+"""Operaciones de base de datos para campañas de descuentos y CRUD de productos."""
 
+import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -48,7 +49,7 @@ def resumen_categorias_campana() -> List[Dict[str, Any]]:
 
 def buscar_candidatos_descuento(
     categoria: Optional[str] = None,
-    stock_min: int = 1,
+    stock_min: int = 0,
     stock_max: Optional[int] = None,
     precio_min: float = 0.0,
     precio_max: Optional[float] = None,
@@ -56,15 +57,17 @@ def buscar_candidatos_descuento(
     busqueda: Optional[str] = None,
     limite: int = 15,
 ) -> List[Dict[str, Any]]:
-    """Busca SKUs reales en la BD que cumplen los criterios de una campaña o búsqueda por nombre."""
+    """Busca SKUs reales en la BD; prioriza primero los recién creados o modificados."""
+    asegurar_tablas_campanas()
     filas = consultar(
         """
         SELECT p.sku, p.nombre, p.categoria, p.talla, p.color, p.precio, p.stock,
+               p.actualizado_en,
                COALESCE(SUM(v.cantidad), 0) AS unidades_vendidas
         FROM productos p
         LEFT JOIN ventas v ON v.sku = p.sku
-        GROUP BY p.sku, p.nombre, p.categoria, p.talla, p.color, p.precio, p.stock
-        ORDER BY p.stock DESC, unidades_vendidas ASC, p.precio DESC
+        GROUP BY p.sku, p.nombre, p.categoria, p.talla, p.color, p.precio, p.stock, p.actualizado_en
+        ORDER BY (p.actualizado_en IS NOT NULL) DESC, p.actualizado_en DESC, p.stock DESC, unidades_vendidas ASC, p.precio DESC
         """
     )
 
@@ -105,6 +108,7 @@ def buscar_candidatos_descuento(
                 "precio": round(precio, 2),
                 "stock": stock,
                 "unidades_vendidas": vendidas,
+                "actualizado_en": str(f["actualizado_en"]) if f.get("actualizado_en") else None,
             }
         )
         if len(candidatos) >= int(limite):
@@ -169,8 +173,8 @@ def aplicar_campana_descuento(
         )
         for item in vista:
             t.ejecutar(
-                "UPDATE productos SET precio = ? WHERE sku = ?",
-                (item["precio_nuevo"], item["sku"]),
+                "UPDATE productos SET precio = ?, actualizado_en = ? WHERE sku = ?",
+                (item["precio_nuevo"], ahora, item["sku"]),
             )
             t.ejecutar(
                 "INSERT INTO campanas_detalle (campana_id, sku, precio_anterior, precio_nuevo, stock_al_aplicar) "
@@ -244,8 +248,8 @@ def revertir_campana(campana_id: int) -> Dict[str, Any]:
     with transaccion() as t:
         for d in detalles:
             t.ejecutar(
-                "UPDATE productos SET precio = ? WHERE sku = ?",
-                (float(d["precio_anterior"]), d["sku"]),
+                "UPDATE productos SET precio = ?, actualizado_en = ? WHERE sku = ?",
+                (float(d["precio_anterior"]), ahora, d["sku"]),
             )
         t.ejecutar(
             "UPDATE campanas_descuento SET estado = 'revertida', revertida_en = ? WHERE id = ?",
@@ -314,14 +318,181 @@ def aplicar_ajuste_producto(
     motivo: str = "",
 ) -> Dict[str, Any]:
     """Actualiza el precio y/o stock de un SKU individual en la base de datos."""
+    asegurar_tablas_campanas()
     vista = previsualizar_ajuste_producto(sku=sku, nuevo_precio=nuevo_precio, nuevo_stock=nuevo_stock)
+    ahora = datetime.now().isoformat(timespec="seconds")
     with transaccion() as t:
         t.ejecutar(
-            "UPDATE productos SET precio = ?, stock = ? WHERE sku = ?",
-            (vista["precio_nuevo"], vista["stock_nuevo"], vista["sku"]),
+            "UPDATE productos SET precio = ?, stock = ?, actualizado_en = ? WHERE sku = ?",
+            (vista["precio_nuevo"], vista["stock_nuevo"], ahora, vista["sku"]),
         )
     return {
-        "actualizado_en": datetime.now().isoformat(timespec="seconds"),
+        "actualizado_en": ahora,
+        "motivo": motivo,
+        "producto": vista,
+    }
+
+
+def _generar_sku(categoria: str) -> str:
+    """Genera un SKU único basado en las 3 primeras letras de la categoría."""
+    limpia = "".join(c for c in normalizar(categoria) if c.isalnum())
+    prefijo = (limpia[:3] or "PRD").upper()
+    for _ in range(10):
+        candidato = f"{prefijo}-{uuid.uuid4().hex[:4].upper()}"
+        if not consultar("SELECT sku FROM productos WHERE sku = ?", (candidato,)):
+            return candidato
+    return f"{prefijo}-{uuid.uuid4().hex[:6].upper()}"
+
+
+def previsualizar_crear_producto(
+    nombre: str,
+    categoria: str,
+    precio: float,
+    stock: int = 0,
+    talla: Optional[str] = None,
+    color: Optional[str] = None,
+    sku: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Valida los campos y prepara la vista previa de creación de un nuevo producto."""
+    nombre_limpio = (nombre or "").strip()
+    categoria_limpia = normalizar(categoria or "").strip()
+    if len(nombre_limpio) < 2:
+        raise ValueError("El nombre del producto debe tener al menos 2 caracteres.")
+    if len(categoria_limpia) < 2:
+        raise ValueError("La categoría del producto es obligatoria.")
+
+    try:
+        precio_val = round(float(precio), 2)
+    except (TypeError, ValueError):
+        raise ValueError("El precio debe ser un número válido.") from None
+    if precio_val <= 0:
+        raise ValueError("El precio debe ser mayor a 0.")
+
+    try:
+        stock_val = int(stock)
+    except (TypeError, ValueError):
+        raise ValueError("El stock debe ser un número entero.") from None
+    if stock_val < 0:
+        raise ValueError("El stock no puede ser negativo.")
+
+    sku_limpio = (sku or "").strip().upper()
+    if sku_limpio:
+        if consultar("SELECT sku FROM productos WHERE sku = ?", (sku_limpio,)):
+            raise ValueError(f"Ya existe un producto registrado con el SKU '{sku_limpio}'.")
+    else:
+        sku_limpio = _generar_sku(categoria_limpia)
+
+    talla_limpia = (talla or "").strip().upper() or None
+    color_limpio = normalizar(color or "").strip() or None
+
+    return {
+        "sku": sku_limpio,
+        "nombre": nombre_limpio,
+        "categoria": categoria_limpia,
+        "talla": talla_limpia,
+        "color": color_limpio,
+        "stock": stock_val,
+        "stock_anterior": 0,
+        "stock_nuevo": stock_val,
+        "precio_anterior": 0.0,
+        "precio_nuevo": precio_val,
+        "ahorro_unitario": 0.0,
+    }
+
+
+def aplicar_crear_producto(
+    nombre: str,
+    categoria: str,
+    precio: float,
+    stock: int = 0,
+    talla: Optional[str] = None,
+    color: Optional[str] = None,
+    sku: Optional[str] = None,
+    motivo: str = "",
+) -> Dict[str, Any]:
+    """Inserta un nuevo producto en la tabla productos dentro de una transacción."""
+    asegurar_tablas_campanas()
+    vista = previsualizar_crear_producto(
+        nombre=nombre,
+        categoria=categoria,
+        precio=precio,
+        stock=stock,
+        talla=talla,
+        color=color,
+        sku=sku,
+    )
+    ahora = datetime.now().isoformat(timespec="seconds")
+    with transaccion() as t:
+        t.ejecutar(
+            "INSERT INTO productos (sku, nombre, categoria, talla, color, precio, stock, actualizado_en) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                vista["sku"],
+                vista["nombre"],
+                vista["categoria"],
+                vista["talla"],
+                vista["color"],
+                vista["precio_nuevo"],
+                vista["stock_nuevo"],
+                ahora,
+            ),
+        )
+    return {
+        "creado_en": ahora,
+        "motivo": motivo,
+        "producto": vista,
+    }
+
+
+def previsualizar_eliminar_producto(sku: str) -> Dict[str, Any]:
+    """Valida si un SKU puede eliminarse físicamente respetando integridad referencial."""
+    sku_limpio = (sku or "").strip()
+    if not sku_limpio:
+        raise ValueError("Debe especificarse el SKU del producto a eliminar.")
+
+    filas = consultar(
+        "SELECT sku, nombre, categoria, talla, color, precio, stock FROM productos WHERE sku = ?",
+        (sku_limpio,),
+    )
+    if not filas:
+        raise ValueError(f"No existe ningún producto con SKU '{sku_limpio}'.")
+
+    asegurar_tablas_campanas()
+    ventas_ref = consultar("SELECT COUNT(*) AS total FROM ventas WHERE sku = ?", (sku_limpio,))
+    total_ventas = int(ventas_ref[0]["total"]) if ventas_ref else 0
+    camp_ref = consultar("SELECT COUNT(*) AS total FROM campanas_detalle WHERE sku = ?", (sku_limpio,))
+    total_camp = int(camp_ref[0]["total"]) if camp_ref else 0
+
+    if total_ventas > 0 or total_camp > 0:
+        raise ValueError(
+            f"No se puede eliminar físicamente '{sku_limpio}' porque tiene historial en BD "
+            f"({total_ventas} venta(s) y {total_camp} campaña(s)). "
+            "Como alternativa segura para conservar la integridad contable, puedes ajustar su stock a 0."
+        )
+
+    f = filas[0]
+    return {
+        "sku": f["sku"],
+        "nombre": f["nombre"],
+        "categoria": f["categoria"],
+        "talla": f["talla"],
+        "color": f["color"],
+        "stock": 0,
+        "stock_anterior": int(f["stock"]),
+        "stock_nuevo": 0,
+        "precio_anterior": round(float(f["precio"]), 2),
+        "precio_nuevo": 0.0,
+        "ahorro_unitario": 0.0,
+    }
+
+
+def aplicar_eliminar_producto(sku: str, motivo: str = "") -> Dict[str, Any]:
+    """Elimina un producto sin referencias históricas en una transacción atómica."""
+    vista = previsualizar_eliminar_producto(sku=sku)
+    with transaccion() as t:
+        t.ejecutar("DELETE FROM productos WHERE sku = ?", (vista["sku"],))
+    return {
+        "eliminado_en": datetime.now().isoformat(timespec="seconds"),
         "motivo": motivo,
         "producto": vista,
     }

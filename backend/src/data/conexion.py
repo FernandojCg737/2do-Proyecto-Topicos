@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS productos (
     talla      TEXT,
     color      TEXT,
     precio     REAL NOT NULL CHECK (precio >= 0),
-    stock      INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0)
+    stock      INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+    actualizado_en TEXT
 );
 CREATE TABLE IF NOT EXISTS ventas (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,6 +94,7 @@ def asegurar_tablas_campanas() -> None:
         with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3) as conn:
             conn.execute(ddl_campanas)
             conn.execute(ddl_detalle)
+            conn.execute("ALTER TABLE productos ADD COLUMN IF NOT EXISTS actualizado_en TIMESTAMP")
         return
 
     ruta = ruta_sqlite()
@@ -100,6 +102,9 @@ def asegurar_tablas_campanas() -> None:
     with sqlite3.connect(ruta) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(ESQUEMA_SQLITE)
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(productos)").fetchall()}
+        if cols and "actualizado_en" not in cols:
+            conn.execute("ALTER TABLE productos ADD COLUMN actualizado_en TEXT")
 
 
 def usa_postgres() -> bool:

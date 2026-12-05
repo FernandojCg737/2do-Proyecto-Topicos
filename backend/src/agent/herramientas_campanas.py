@@ -9,6 +9,8 @@ from src.agent.validador_plan import validar_plan_campana
 from src.data.campanas import (
     aplicar_ajuste_producto,
     aplicar_campana_descuento,
+    aplicar_crear_producto,
+    aplicar_eliminar_producto,
     buscar_candidatos_descuento,
     resumen_categorias_campana,
 )
@@ -56,15 +58,15 @@ def tool_listar_resumen_categorias() -> Dict[str, Any]:
 
 def tool_buscar_productos_campana(
     categoria: Optional[str] = None,
-    stock_min: int = 1,
+    stock_min: int = 0,
     stock_max: Optional[int] = None,
     precio_min: float = 0.0,
     precio_max: Optional[float] = None,
     solo_sin_ventas: bool = False,
     busqueda: Optional[str] = None,
-    limite: int = 10,
+    limite: int = 15,
 ) -> Dict[str, Any]:
-    """Busca productos candidatos en la tabla productos cruzados con ventas."""
+    """Busca productos candidatos en la BD priorizando los recién creados o modificados."""
     try:
         productos = buscar_candidatos_descuento(
             categoria=categoria,
@@ -74,7 +76,7 @@ def tool_buscar_productos_campana(
             precio_max=precio_max,
             solo_sin_ventas=solo_sin_ventas,
             busqueda=busqueda,
-            limite=min(max(1, int(limite)), 20),
+            limite=min(max(1, int(limite)), 30),
         )
         return {
             "ok": True,
@@ -162,6 +164,42 @@ def tool_actualizar_producto_individual(
         return {"ok": False, "error": f"No se pudo actualizar el producto en BD: {exc}"}
 
 
+def tool_crear_producto(
+    nombre: str,
+    categoria: str,
+    precio: float,
+    stock: int = 0,
+    talla: Optional[str] = None,
+    color: Optional[str] = None,
+    sku: Optional[str] = None,
+    motivo: str = "",
+) -> Dict[str, Any]:
+    """Crea un producto nuevo en la tabla productos (protegida por Human in the loop)."""
+    try:
+        resultado = aplicar_crear_producto(
+            nombre=nombre,
+            categoria=categoria,
+            precio=precio,
+            stock=stock,
+            talla=talla,
+            color=color,
+            sku=sku,
+            motivo=motivo,
+        )
+        return {"ok": True, **resultado}
+    except Exception as exc:
+        return {"ok": False, "error": f"No se pudo crear el producto en BD: {exc}"}
+
+
+def tool_eliminar_producto(sku: str, motivo: str = "") -> Dict[str, Any]:
+    """Elimina un producto de la BD respetando integridad referencial (protegida por HITL)."""
+    try:
+        resultado = aplicar_eliminar_producto(sku=sku, motivo=motivo)
+        return {"ok": True, **resultado}
+    except Exception as exc:
+        return {"ok": False, "error": f"No se pudo eliminar el producto: {exc}"}
+
+
 def crear_registro_campanas() -> RegistroHerramientas:
     """Construye el registro de herramientas disponibles para el agente."""
     registro = RegistroHerramientas()
@@ -195,17 +233,20 @@ def crear_registro_campanas() -> RegistroHerramientas:
     registro.registrar(
         Herramienta(
             nombre="buscar_productos_campana",
-            descripcion="Busca prendas candidatas para una campaña filtrando por categoría, stock mínimo/máximo, precio y ventas.",
+            descripcion=(
+                "Busca prendas en la BD filtrando por categoría, nombre/SKU, stock, precio o ventas. "
+                "Siempre devuelve primero los productos recién creados o modificados (ordenados por actualizado_en DESC)."
+            ),
             funcion=tool_buscar_productos_campana,
             parametros={
                 "categoria": {"type": "STRING", "description": "Categoría de ropa (ej. abrigos, poleras, jeans). Opcional."},
                 "busqueda": {"type": "STRING", "description": "Nombre parcial o SKU del producto (ej. CamelBak, B07HJV92RB). Opcional."},
-                "stock_min": {"type": "INTEGER", "description": "Stock mínimo requerido (por defecto 1)."},
+                "stock_min": {"type": "INTEGER", "description": "Stock mínimo requerido (por defecto 0 para listar todos)."},
                 "stock_max": {"type": "INTEGER", "description": "Stock máximo opcional."},
                 "precio_min": {"type": "NUMBER", "description": "Precio mínimo en Bs."},
                 "precio_max": {"type": "NUMBER", "description": "Precio máximo en Bs."},
                 "solo_sin_ventas": {"type": "BOOLEAN", "description": "True para buscar solo productos sin ventas registradas."},
-                "limite": {"type": "INTEGER", "description": "Máximo de productos a devolver (entre 1 y 20)."},
+                "limite": {"type": "INTEGER", "description": "Máximo de productos a devolver (entre 1 y 30)."},
             },
             requeridos=[],
         )
@@ -290,6 +331,45 @@ def crear_registro_campanas() -> RegistroHerramientas:
                 "nuevo_precio": {"type": "NUMBER", "description": "Nuevo precio en Bs (opcional si solo cambia stock)."},
                 "nuevo_stock": {"type": "INTEGER", "description": "Nueva cantidad de stock entero >= 0 (opcional si solo cambia precio)."},
                 "motivo": {"type": "STRING", "description": "Motivo del ajuste manual."},
+            },
+            requeridos=["sku"],
+        )
+    )
+
+    registro.registrar(
+        Herramienta(
+            nombre="crear_producto",
+            descripcion=(
+                "Registra un nuevo producto en la tabla productos de la base de datos. "
+                "Si el usuario no indica un SKU, se genera uno automáticamente. "
+                "Activa pausa de aprobación humana antes de insertar en BD."
+            ),
+            funcion=tool_crear_producto,
+            parametros={
+                "nombre": {"type": "STRING", "description": "Nombre del producto (ej. Chaqueta Bomber Negra)."},
+                "categoria": {"type": "STRING", "description": "Categoría (ej. abrigos, poleras, jeans, camisas)."},
+                "precio": {"type": "NUMBER", "description": "Precio unitario en Bs (> 0)."},
+                "stock": {"type": "INTEGER", "description": "Stock inicial (>= 0)."},
+                "talla": {"type": "STRING", "description": "Talla opcional (ej. S, M, L, 32)."},
+                "color": {"type": "STRING", "description": "Color opcional (ej. negro, blanco)."},
+                "sku": {"type": "STRING", "description": "SKU opcional; si se omite se genera uno único."},
+                "motivo": {"type": "STRING", "description": "Motivo del alta en inventario."},
+            },
+            requeridos=["nombre", "categoria", "precio"],
+        )
+    )
+
+    registro.registrar(
+        Herramienta(
+            nombre="eliminar_producto",
+            descripcion=(
+                "Elimina físicamente un producto de la tabla productos por su SKU si no tiene ventas ni campañas asociadas. "
+                "Activa pausa de aprobación humana antes de eliminar."
+            ),
+            funcion=tool_eliminar_producto,
+            parametros={
+                "sku": {"type": "STRING", "description": "SKU exacto del producto a eliminar."},
+                "motivo": {"type": "STRING", "description": "Motivo de la baja del producto."},
             },
             requeridos=["sku"],
         )

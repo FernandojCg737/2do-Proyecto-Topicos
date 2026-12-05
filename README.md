@@ -72,9 +72,9 @@ npm run dev
 ## 2do Proyecto: Agente Gestor de Campañas e Inventario (IA)
 
 - **Versión base del 1er parcial:** commit `e5edca4` (`jleonelf/Proyecto_Topicos`, rama `main`).
-- **Caso de uso:** Agente conversacional (texto y voz) que planifica y aplica campañas de descuentos por porcentaje y ajustes individuales de precio/stock sobre la base de datos real, usando el clasificador supervisado del 1er parcial (`modelo.joblib`) como herramienta obligatoria dentro del flujo.
+- **Caso de uso:** Agente administrador CRUD completo (texto y voz) que consulta inventario/ventas, planifica y aplica campañas de descuento por porcentaje, y crea, modifica o elimina productos sobre la base de datos real, usando el clasificador supervisado del 1er parcial (`modelo.joblib`) como herramienta obligatoria dentro del flujo.
 - **Patrones agénticos implementados (`backend/src/agent/`):**
-  1. **Tool Use:** `clasificar_consulta` (modelo del 1er parcial + entidades), `listar_resumen_categorias`, `buscar_productos_campana`, `consultar_reporte_ventas`, `consultar_info_tienda`, `registrar_y_validar_plan`, `aplicar_campana_descuento` y `actualizar_producto_individual`.
+  1. **Tool Use:** `clasificar_consulta` (modelo del 1er parcial + entidades), `listar_resumen_categorias`, `buscar_productos_campana`, `consultar_reporte_ventas`, `consultar_info_tienda`, `registrar_y_validar_plan`, `aplicar_campana_descuento`, `actualizar_producto_individual`, `crear_producto` y `eliminar_producto`.
   2. **Planning:** Validación determinista del plan (`validador_plan.py`: porcentaje permitido entre 5% y 50%, categoría existente en BD, stock mínimo válido y pasos ordenados).
   3. **Human in the Loop:** Política de riesgo en código (`politica_aprobacion.py`) + puntos de control persistentes (`checkpoint.py`) que pausan la ejecución antes de modificar precios o stock en BD, permitiendo aprobar o rechazar por botón, texto o comando de voz.
 - **Trazabilidad:** Registro completo por sesión (`traza.py`) con ruta seleccionada, predicción del modelo del 1er parcial, plan validado, herramientas ejecutadas, pausas HITL y errores.

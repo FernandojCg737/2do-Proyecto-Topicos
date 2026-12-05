@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -59,11 +60,31 @@ class ClienteGemini:
             temperature=0.2,
         )
 
-        resp = self.client.models.generate_content(
-            model=self.modelo,
-            contents=contents,
-            config=config,
-        )
+        modelos_intento = [self.modelo]
+        for respaldo in ("gemini-3.5-flash", "gemini-3-flash-preview"):
+            if respaldo not in modelos_intento:
+                modelos_intento.append(respaldo)
+
+        resp = None
+        ultimo_error = None
+        for idx, modelo_actual in enumerate(modelos_intento):
+            try:
+                resp = self.client.models.generate_content(
+                    model=modelo_actual,
+                    contents=contents,
+                    config=config,
+                )
+                break
+            except Exception as exc:
+                ultimo_error = exc
+                msg = str(exc)
+                es_transitorio = any(cod in msg for cod in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED"))
+                if not es_transitorio or idx == len(modelos_intento) - 1:
+                    raise
+                time.sleep(1.0)
+
+        if resp is None and ultimo_error is not None:
+            raise ultimo_error
 
         cand = resp.candidates[0] if resp.candidates else None
         contenido_bruto = cand.content if cand else None

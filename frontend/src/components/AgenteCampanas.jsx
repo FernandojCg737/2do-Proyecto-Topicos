@@ -25,6 +25,10 @@ const PRESETS_AGENTE = [
     label: '4. Fuera de alcance',
     texto: '¿Cómo cambio la contraseña del router WiFi?',
   },
+  {
+    label: '5. Crear producto',
+    texto: 'Crea una Chaqueta Bomber Negra talla M en la categoría abrigos a 420 Bs con 15 en stock',
+  },
 ]
 
 export default function AgenteCampanas() {
@@ -33,7 +37,7 @@ export default function AgenteCampanas() {
     {
       autor: 'agent',
       texto:
-        'Hola, soy el Agente Gestor de Campañas de Descuentos. Pídeme (por escrito o por voz) armar una promoción sobre el catálogo, revisar ventas por categoría o gestionar campañas en la base de datos.',
+        'Hola, soy el Agente Administrador CRUD e IA de Aura Boutique. Pídeme (por escrito o por voz) consultar inventario y ventas, planificar campañas de descuento, o crear, modificar y eliminar productos en la base de datos.',
       estado: 'listo',
     },
   ])
@@ -314,9 +318,17 @@ export default function AgenteCampanas() {
                           item.stock
                         )}
                       </td>
-                      <td>Bs {item.precio_anterior}</td>
                       <td>
-                        <strong>Bs {item.precio_nuevo}</strong>
+                        {aprobacionPendiente.tipo === 'crear_producto'
+                          ? '— (Nuevo)'
+                          : `Bs ${item.precio_anterior}`}
+                      </td>
+                      <td>
+                        <strong>
+                          {aprobacionPendiente.tipo === 'eliminar_producto'
+                            ? 'ELIMINAR'
+                            : `Bs ${item.precio_nuevo}`}
+                        </strong>
                       </td>
                     </tr>
                   ))}

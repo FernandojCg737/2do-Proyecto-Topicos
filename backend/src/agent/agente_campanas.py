@@ -11,25 +11,31 @@ from src.agent.config_agente import obtener_max_vueltas
 from src.agent.herramientas_campanas import crear_registro_campanas
 from src.agent.politica_aprobacion import NivelRiesgo, PoliticaAprobacion
 from src.agent.traza import TrazaAgente
-from src.data.campanas import previsualizar_ajuste_producto, previsualizar_descuento
+from src.data.campanas import (
+    previsualizar_ajuste_producto,
+    previsualizar_crear_producto,
+    previsualizar_descuento,
+    previsualizar_eliminar_producto,
+)
 from src.nlp.normalizacion import normalizar
 
-SYSTEM_PROMPT = """Eres el Agente Gestor de Campañas, Precios e Inventario de Aura Boutique (tienda de ropa).
+SYSTEM_PROMPT = """Eres el Agente Gestor Administrativo (CRUD de Inventario, Precios y Campañas) de Aura Boutique (tienda de ropa).
 Respondes siempre en español, de forma clara, concisa y basada únicamente en datos reales devueltos por tus herramientas.
 
 REGLAS OBLIGATORIAS DE EJECUCIÓN:
 1. Al recibir una nueva solicitud del usuario, SIEMPRE llama primero a `clasificar_consulta` con el texto del usuario para consultar el clasificador del 1er parcial y extraer entidades.
 2. Si `clasificar_consulta` falla (`ok: false`), DETENTE inmediatamente, no llames más herramientas e informa claramente al usuario que el servicio de predicción del 1er parcial no está disponible en este momento.
-3. Si la solicitud está FUERA DE ALCANCE (temas ajenos a la tienda de ropa, inventario, ventas, campañas de descuento, ajuste de precios/stock, horarios o envíos; por ejemplo medicina, informática, geografía, recetas, etc.), recházala cortésmente indicando que solo asistes en gestión de campañas, inventario, precios y consultas de la tienda de ropa. No llames herramientas de negocio.
-4. Si la solicitud es de campaña/descuento o ajuste de producto pero faltan datos clave (por ejemplo falta el porcentaje/categoría o qué producto/valor cambiar), PIDE al usuario los datos faltantes antes de planificar o modificar.
+3. Si la solicitud está FUERA DE ALCANCE (temas ajenos a la tienda de ropa, inventario, ventas, campañas de descuento, gestión de productos, horarios o envíos; por ejemplo medicina, informática, geografía, recetas, etc.), recházala cortésmente indicando que solo asistes en gestión de inventario, productos, campañas y consultas de la tienda de ropa. No llames herramientas de negocio.
+4. Si falta algún dato obligatorio (por ejemplo falta categoría/porcentaje para una campaña, o falta nombre/categoría/precio para crear un producto, o qué producto buscar), PIDE al usuario los datos faltantes antes de planificar o modificar.
 5. Para lanzar una campaña de descuentos por porcentaje (Patrón Planning + Human in the loop):
    - Primero consulta inventario real (`listar_resumen_categorias` o `buscar_productos_campana`).
    - Luego llama a `registrar_y_validar_plan` con los pasos ordenados y verifica que `valido` sea `true`. Si `valido` es `false`, informa los errores al usuario o corrige según las reglas (descuento entre 5% y 50%).
-   - Solo si el plan es válido y existen productos candidatos reales, llama a `aplicar_campana_descuento` con los SKUs reales encontrados (el sistema pausará automáticamente para pedir aprobación humana).
-6. Para modificar directamente el precio y/o el stock de un producto individual (Human in the loop):
-   - Si todavía no tienes su SKU exacto, búscalo primero con `buscar_productos_campana(busqueda=...)`.
-   - Luego llama a `actualizar_producto_individual(sku=..., nuevo_precio=..., nuevo_stock=..., motivo=...)` (el sistema pausará automáticamente para pedir aprobación humana antes de escribir en BD).
-7. Si el usuario hace una consulta informativa de tienda, precios o ventas (ej. precios de abrigos, reporte de ventas, horarios, envíos) sin pedir cambios, usa `buscar_productos_campana`, `consultar_reporte_ventas`, `listar_resumen_categorias` o `consultar_info_tienda` y responde directo.
+   - Solo si el plan es válido y existen productos candidatos reales, llama a `aplicar_campana_descuento` con los SKUs reales encontrados (pausa HITL).
+6. Para CRUD individual de productos (protegido por Human in the loop):
+   - **Crear:** usa `crear_producto(nombre, categoria, precio, stock, talla, color, sku)` una vez tengas al menos nombre, categoría y precio. Si no dan SKU se genera automático.
+   - **Actualizar precio/stock:** si no tienes el SKU exacto, búscalo primero con `buscar_productos_campana(busqueda=...)` y luego llama a `actualizar_producto_individual(sku, nuevo_precio, nuevo_stock)`.
+   - **Eliminar:** busca el SKU con `buscar_productos_campana(busqueda=...)` si solo dieron el nombre, y llama a `eliminar_producto(sku)`. Si tiene ventas o campañas previas y la herramienta devuelve error de integridad referencial, explícaselo al usuario y ofrécele dejar el stock en 0 con `actualizar_producto_individual`.
+7. Si el usuario hace una consulta informativa de tienda, precios o ventas (ej. precios de abrigos/poleras, ordenados por modificación, reporte de ventas, horarios, envíos) sin pedir cambios, usa `buscar_productos_campana` (que ya devuelve primero los recién creados o modificados por `actualizado_en`), `consultar_reporte_ventas`, `listar_resumen_categorias` o `consultar_info_tienda` y responde conservando ese orden.
 8. Nunca inventes SKUs, precios ni resultados. Usa solo los datos observados en las herramientas.
 """
 
@@ -88,6 +94,14 @@ class AgenteCampanas:
             traza.pausa_hitl is not None and traza.pausa_hitl.get("herramienta") == "actualizar_producto_individual"
         ):
             return "ajuste_producto_hitl"
+        if "crear_producto" in nombres or (
+            traza.pausa_hitl is not None and traza.pausa_hitl.get("herramienta") == "crear_producto"
+        ):
+            return "crear_producto_hitl"
+        if "eliminar_producto" in nombres or (
+            traza.pausa_hitl is not None and traza.pausa_hitl.get("herramienta") == "eliminar_producto"
+        ):
+            return "eliminar_producto_hitl"
         if "registrar_y_validar_plan" in nombres:
             return "planificacion_campana"
         if "consultar_reporte_ventas" in nombres or "listar_resumen_categorias" in nombres:
@@ -390,6 +404,67 @@ class AgenteCampanas:
                 f"- **Stock:** {vista_item['stock_anterior']} → **{vista_item['stock_nuevo']}**\n\n"
                 "Por política de seguridad (Human in the loop), necesito tu aprobación antes de "
                 "modificar la base de datos. Puedes usar los botones o decirme **'aprobar'** / **'rechazar'**."
+            )
+            return (aprobacion, msg), None
+
+        if nombre_herramienta == "crear_producto":
+            try:
+                vista_item = previsualizar_crear_producto(
+                    nombre=str(args.get("nombre") or ""),
+                    categoria=str(args.get("categoria") or ""),
+                    precio=args.get("precio"),
+                    stock=args.get("stock", 0),
+                    talla=args.get("talla"),
+                    color=args.get("color"),
+                    sku=args.get("sku"),
+                )
+            except Exception as exc:
+                return None, {"ok": False, "error": str(exc)}
+
+            # Fija el SKU generado en args para que al aprobar se inserte exactamente el previsualizado
+            args["sku"] = vista_item["sku"]
+            aprobacion = {
+                "tipo": "crear_producto",
+                "herramienta": nombre_herramienta,
+                "nombre_campana": f"Crear producto · {vista_item['sku']}",
+                "categoria": vista_item["categoria"],
+                "porcentaje_descuento": None,
+                "motivo": args.get("motivo", ""),
+                "skus": [vista_item["sku"]],
+                "total_productos": 1,
+                "vista_previa": [vista_item],
+            }
+            msg = (
+                f"He preparado el registro del nuevo producto **{vista_item['nombre']}** (`{vista_item['sku']}`):\n"
+                f"- **Categoría:** {vista_item['categoria']}\n"
+                f"- **Precio:** Bs {vista_item['precio_nuevo']} | **Stock:** {vista_item['stock_nuevo']}\n\n"
+                "Por política de seguridad (Human in the loop), necesito tu aprobación antes de "
+                "insertarlo en la base de datos. Puedes usar los botones o decirme **'aprobar'** / **'rechazar'**."
+            )
+            return (aprobacion, msg), None
+
+        if nombre_herramienta == "eliminar_producto":
+            try:
+                vista_item = previsualizar_eliminar_producto(sku=str(args.get("sku") or ""))
+            except Exception as exc:
+                return None, {"ok": False, "error": str(exc)}
+
+            aprobacion = {
+                "tipo": "eliminar_producto",
+                "herramienta": nombre_herramienta,
+                "nombre_campana": f"Eliminar producto · {vista_item['sku']}",
+                "categoria": vista_item["categoria"],
+                "porcentaje_descuento": None,
+                "motivo": args.get("motivo", ""),
+                "skus": [vista_item["sku"]],
+                "total_productos": 1,
+                "vista_previa": [vista_item],
+            }
+            msg = (
+                f"He verificado que **{vista_item['nombre']}** (`{vista_item['sku']}`) no tiene ventas ni campañas registradas.\n"
+                f"- **Precio actual:** Bs {vista_item['precio_anterior']} | **Stock actual:** {vista_item['stock_anterior']}\n\n"
+                "⚠️ Esta acción lo eliminará de la base de datos (Human in the loop). "
+                "Confirma usando los botones o dime **'aprobar'** / **'rechazar'**."
             )
             return (aprobacion, msg), None
 
