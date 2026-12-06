@@ -34,7 +34,7 @@ REGLAS OBLIGATORIAS DE EJECUCIÓN:
 6. Para CRUD individual de productos (protegido por Human in the loop):
    - **Crear:** usa `crear_producto(nombre, categoria, precio, stock, talla, color, sku)` una vez tengas al menos nombre, categoría y precio. Si no dan SKU se genera automático.
    - **Actualizar precio/stock:** si no tienes el SKU exacto, búscalo primero con `buscar_productos_campana(busqueda=...)` y luego llama a `actualizar_producto_individual(sku, nuevo_precio, nuevo_stock)`.
-   - **Eliminar:** busca el SKU con `buscar_productos_campana(busqueda=...)` si solo dieron el nombre, y llama a `eliminar_producto(sku)`. Si tiene ventas o campañas previas y la herramienta devuelve error de integridad referencial, explícaselo al usuario y ofrécele dejar el stock en 0 con `actualizar_producto_individual`.
+   - **Eliminar:** busca el SKU con `buscar_productos_campana(busqueda=...)` si solo dieron el nombre, y llama a `eliminar_producto(sku)`. Siempre solicita aprobación humana antes de borrar (advirtiendo si tenía ventas o campañas asociadas).
 7. Si el usuario hace una consulta informativa de tienda, precios o ventas (ej. precios de abrigos/poleras, ordenados por modificación, reporte de ventas, horarios, envíos) sin pedir cambios, usa `buscar_productos_campana` (que ya devuelve primero los recién creados o modificados por `actualizado_en`), `consultar_reporte_ventas`, `listar_resumen_categorias` o `consultar_info_tienda` y responde conservando ese orden.
 8. Nunca inventes SKUs, precios ni resultados. Usa solo los datos observados en las herramientas.
 """
@@ -460,10 +460,22 @@ class AgenteCampanas:
                 "total_productos": 1,
                 "vista_previa": [vista_item],
             }
+            aviso_refs = ""
+            n_v = vista_item.get("ventas_asociadas", 0)
+            n_c = vista_item.get("campanas_asociadas", 0)
+            if n_v > 0 or n_c > 0:
+                aviso_refs = (
+                    f"⚠️ Este producto tiene historial en BD (**{n_v} venta(s)** y **{n_c} detalle(s) de campaña**) "
+                    "que también se eliminarán para mantener la integridad referencial.\n"
+                )
+            else:
+                aviso_refs = "Este producto no tiene ventas ni campañas asociadas.\n"
+
             msg = (
-                f"He verificado que **{vista_item['nombre']}** (`{vista_item['sku']}`) no tiene ventas ni campañas registradas.\n"
-                f"- **Precio actual:** Bs {vista_item['precio_anterior']} | **Stock actual:** {vista_item['stock_anterior']}\n\n"
-                "⚠️ Esta acción lo eliminará de la base de datos (Human in the loop). "
+                f"He preparado la eliminación de **{vista_item['nombre']}** (`{vista_item['sku']}`):\n"
+                f"- **Precio actual:** Bs {vista_item['precio_anterior']} | **Stock actual:** {vista_item['stock_anterior']}\n"
+                f"{aviso_refs}\n"
+                "Por política de seguridad (Human in the loop), esta acción lo eliminará de la base de datos. "
                 "Confirma usando los botones o dime **'aprobar'** / **'rechazar'**."
             )
             return (aprobacion, msg), None

@@ -445,7 +445,7 @@ def aplicar_crear_producto(
 
 
 def previsualizar_eliminar_producto(sku: str) -> Dict[str, Any]:
-    """Valida si un SKU puede eliminarse físicamente respetando integridad referencial."""
+    """Prepara la vista previa para eliminar un SKU (incluyendo conteo de referencias asociadas)."""
     sku_limpio = (sku or "").strip()
     if not sku_limpio:
         raise ValueError("Debe especificarse el SKU del producto a eliminar.")
@@ -463,13 +463,6 @@ def previsualizar_eliminar_producto(sku: str) -> Dict[str, Any]:
     camp_ref = consultar("SELECT COUNT(*) AS total FROM campanas_detalle WHERE sku = ?", (sku_limpio,))
     total_camp = int(camp_ref[0]["total"]) if camp_ref else 0
 
-    if total_ventas > 0 or total_camp > 0:
-        raise ValueError(
-            f"No se puede eliminar físicamente '{sku_limpio}' porque tiene historial en BD "
-            f"({total_ventas} venta(s) y {total_camp} campaña(s)). "
-            "Como alternativa segura para conservar la integridad contable, puedes ajustar su stock a 0."
-        )
-
     f = filas[0]
     return {
         "sku": f["sku"],
@@ -483,13 +476,17 @@ def previsualizar_eliminar_producto(sku: str) -> Dict[str, Any]:
         "precio_anterior": round(float(f["precio"]), 2),
         "precio_nuevo": 0.0,
         "ahorro_unitario": 0.0,
+        "ventas_asociadas": total_ventas,
+        "campanas_asociadas": total_camp,
     }
 
 
 def aplicar_eliminar_producto(sku: str, motivo: str = "") -> Dict[str, Any]:
-    """Elimina un producto sin referencias históricas en una transacción atómica."""
+    """Elimina un producto y sus referencias en historial dentro de una transacción atómica."""
     vista = previsualizar_eliminar_producto(sku=sku)
     with transaccion() as t:
+        t.ejecutar("DELETE FROM campanas_detalle WHERE sku = ?", (vista["sku"],))
+        t.ejecutar("DELETE FROM ventas WHERE sku = ?", (vista["sku"],))
         t.ejecutar("DELETE FROM productos WHERE sku = ?", (vista["sku"],))
     return {
         "eliminado_en": datetime.now().isoformat(timespec="seconds"),

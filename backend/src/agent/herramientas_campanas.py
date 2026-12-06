@@ -363,7 +363,7 @@ def crear_registro_campanas() -> RegistroHerramientas:
         Herramienta(
             nombre="eliminar_producto",
             descripcion=(
-                "Elimina físicamente un producto de la tabla productos por su SKU si no tiene ventas ni campañas asociadas. "
+                "Elimina un producto de la tabla productos por su SKU (y sus referencias asociadas en historial si tuviera). "
                 "Activa pausa de aprobación humana antes de eliminar."
             ),
             funcion=tool_eliminar_producto,

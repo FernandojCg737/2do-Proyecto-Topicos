@@ -317,16 +317,22 @@ def test_crud_crear_y_eliminar_producto_con_hitl_e_integridad(bd_temporal, tmp_p
     assert float(creado[0]["precio"]) == 420.0
     assert int(creado[0]["stock"]) == 15
 
-    # 2. Intentar eliminar producto CON ventas (POL-01) -> bloqueado por integridad referencial antes de pausar
-    cliente_del_fail = ClienteGuion([
+    # 2. Eliminar producto CON ventas (POL-01) -> pausa HITL con aviso y borra en cascada al aprobar
+    cliente_del_hist = ClienteGuion([
         RespuestaLLM(texto="", llamadas=[LlamadaHerramienta("clasificar_consulta", {"texto": "Elimina POL-01"})]),
         RespuestaLLM(texto="", llamadas=[LlamadaHerramienta("eliminar_producto", {"sku": "POL-01"})]),
-        RespuestaLLM(texto="No se puede eliminar POL-01 porque tiene ventas; te sugiero dejar stock en 0."),
+        RespuestaLLM(texto="Producto POL-01 y sus registros asociados eliminados."),
     ])
-    ag_fail = AgenteCampanas(cliente_llm=cliente_del_fail, checkpoints=CheckpointStore(tmp_path / "ckpt_df"))
-    rdf = ag_fail.procesar_mensaje("Elimina POL-01", session_id="crud_del_fail")
-    assert rdf["estado"] == "completado"
+    ag_hist = AgenteCampanas(cliente_llm=cliente_del_hist, checkpoints=CheckpointStore(tmp_path / "ckpt_df"))
+    rdh1 = ag_hist.procesar_mensaje("Elimina POL-01", session_id="crud_del_hist")
+    assert rdh1["estado"] == "esperando_aprobacion"
+    assert rdh1["aprobacion_pendiente"]["vista_previa"][0]["ventas_asociadas"] == 1
     assert conexion.consultar("SELECT sku FROM productos WHERE sku = 'POL-01'") != []
+
+    rdh2 = ag_hist.resolver_aprobacion("crud_del_hist", "aprobar", "OK")
+    assert rdh2["estado"] == "completado"
+    assert conexion.consultar("SELECT sku FROM productos WHERE sku = 'POL-01'") == []
+    assert conexion.consultar("SELECT * FROM ventas WHERE sku = 'POL-01'") == []
 
     # 3. Eliminar el producto recién creado (sin ventas) -> pausa HITL y borra al aprobar
     cliente_del_ok = ClienteGuion([
